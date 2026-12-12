@@ -38,6 +38,8 @@ import {
 
 import { createHandover, getActiveHandover } from "../services/handover.js";
 
+import { handlePatientFollowup } from "../services/patientFollowup.js";
+
 const fallbackMessage =
   "ขออภัยค่ะ ขณะนี้ระบบไม่สามารถประเมินข้อความของคุณได้ " +
   "กรุณาติดต่อเจ้าหน้าที่คลินิกเพื่อขอความช่วยเหลือค่ะ " +
@@ -470,6 +472,24 @@ router.post("/", async (req, res) => {
       }
 
       const userMessage = message.text;
+
+      // ==========================================
+      // PATIENT FOLLOW-UP QUESTIONNAIRE
+      // ==========================================
+
+      console.log("user message", userMessage);
+
+      const handledFollowup = await handlePatientFollowup({
+        lineUserId: userId,
+        messageId,
+        userText: userMessage,
+        replyToken,
+      });
+
+      // Do not pass questionnaire answers to AI Triage.
+      if (handledFollowup) {
+        continue;
+      }
 
       // ==========================================
       // PATIENT NAME REGISTRATION

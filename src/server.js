@@ -6,6 +6,7 @@ import conversationRoutes from "./routes/conversations.js";
 import handoverRoutes from "./routes/handovers.js";
 import staffRoutes from "./routes/staff.js";
 import authRoutes from "./routes/auth.js";
+import followupRoutes from "./routes/followups.js";
 import cors from "cors";
 dotenv.config();
 
@@ -42,6 +43,8 @@ app.use("/api/handovers", handoverRoutes);
 app.use("/api/staff", staffRoutes);
 
 app.use("/api/auth", authRoutes);
+
+app.use("/api/followups", followupRoutes);
 
 app.use((err, req, res, next) => {
   if (err instanceof multer.MulterError) {

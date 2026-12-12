@@ -84,3 +84,49 @@ export async function pushMessage(targetId, message) {
 
   return true;
 }
+
+export async function replyMessageWithQuickReplies(
+  replyToken,
+  text,
+  options = [],
+) {
+  const message = {
+    type: "text",
+    text: String(text).substring(0, 5000),
+  };
+
+  if (options.length > 0) {
+    if (options.length > 13) {
+      throw new Error("LINE Quick Reply supports up to 13 items");
+    }
+
+    message.quickReply = {
+      items: options.map((option) => ({
+        type: "action",
+        action: {
+          type: "message",
+          label: String(option).substring(0, 20),
+          text: String(option),
+        },
+      })),
+    };
+  }
+
+  const response = await fetch("https://api.line.me/v2/bot/message/reply", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${process.env.LINE_CHANNEL_ACCESS_TOKEN}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      replyToken,
+      messages: [message],
+    }),
+  });
+
+  if (!response.ok) {
+    throw new Error(`LINE Quick Reply Error: ${await response.text()}`);
+  }
+
+  return true;
+}

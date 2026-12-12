@@ -426,6 +426,102 @@ router.get("/case-history", async (req, res) => {
   }
 });
 
+router.get("/patient-followups", async (req, res) => {
+  try {
+    const db = getDb();
+
+    const requestedLimit = Number.parseInt(req.query.limit, 10) || 200;
+    const limit = Math.min(Math.max(requestedLimit, 1), 500);
+
+    const statusFilter = String(req.query.status || "all");
+    const urgencyFilter = String(req.query.urgency || "all");
+
+    const search = String(req.query.search || "")
+      .trim()
+      .toLowerCase();
+
+    const snapshot = await db
+      .collection("patientFollowups")
+      .orderBy("startedAt", "desc")
+      .limit(limit)
+      .get();
+
+    let followups = snapshot.docs.map((doc) => {
+      const item = doc.data();
+
+      const patientName =
+        [item.patient?.firstName, item.patient?.lastName]
+          .filter(Boolean)
+          .join(" ") || "ไม่ระบุชื่อ";
+
+      return {
+        id: doc.id,
+        followupId: doc.id,
+
+        lineUserId: item.lineUserId,
+
+        patientName,
+
+        procedureType: item.procedureType,
+        procedureLabel: item.procedureLabel,
+
+        status: item.status,
+        urgency: item.urgency || "NO_RESPONSE",
+
+        answers: item.answers || {},
+
+        totalQuestions: item.totalQuestions || 5,
+        answeredQuestions: item.answeredQuestions || 0,
+
+        triage: item.triage || null,
+
+        startedAt: item.startedAt || null,
+        completedAt: item.completedAt || null,
+
+        expiresAt: item.expiresAt || null,
+
+        updatedAt: item.updatedAt || null,
+      };
+    });
+
+    if (statusFilter !== "all") {
+      followups = followups.filter((item) => item.status === statusFilter);
+    }
+
+    if (urgencyFilter !== "all") {
+      followups = followups.filter((item) => item.urgency === urgencyFilter);
+    }
+
+    if (search) {
+      followups = followups.filter((item) =>
+        [
+          item.patientName,
+          item.lineUserId,
+          item.followupId,
+          item.procedureLabel,
+          item.urgency,
+        ]
+          .join(" ")
+          .toLowerCase()
+          .includes(search),
+      );
+    }
+
+    return res.json({
+      success: true,
+      total: followups.length,
+      followups,
+    });
+  } catch (error) {
+    console.error("Get patient follow-ups error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Unable to load patient follow-ups",
+    });
+  }
+});
+
 router.get("/conversations/:id/messages", async (req, res) => {
   try {
     const db = getDb();
@@ -580,11 +676,12 @@ router.post("/conversations/:id/reply", async (req, res) => {
 router.patch("/conversations/:id/close", async (req, res) => {
   try {
     const conversationId = req.params.id;
-    // const staffId = req.user.uid;
     const staffId = "admin";
 
     const db = getDb();
     const conversationRef = db.collection("conversations").doc(conversationId);
+
+    let closedCount = 0;
 
     await db.runTransaction(async (transaction) => {
       const conversationSnapshot = await transaction.get(conversationRef);
@@ -593,55 +690,64 @@ router.patch("/conversations/:id/close", async (req, res) => {
         throw new Error("Conversation not found");
       }
 
-      const conversation = conversationSnapshot.data();
+      // Find every handover belonging to this patient.
+      const handoverQuery = db
+        .collection("handovers")
+        .where("conversationId", "==", conversationId);
 
-      if (!conversation.handoverMode || !conversation.activeHandoverId) {
-        throw new Error("No active handover");
-      }
-
-      const handoverId = conversation.activeHandoverId;
-
-      const handoverRef = db.collection("handovers").doc(handoverId);
-
-      const handoverSnapshot = await transaction.get(handoverRef);
-
-      if (!handoverSnapshot.exists) {
-        throw new Error("Handover record not found");
-      }
+      const handoverSnapshot = await transaction.get(handoverQuery);
 
       const now = FieldValue.serverTimestamp();
 
-      transaction.update(handoverRef, {
-        status: "completed",
-        completedAt: now,
-        completedBy: staffId,
-        updatedAt: now,
-      });
+      for (const handoverDoc of handoverSnapshot.docs) {
+        const handover = handoverDoc.data();
 
-      transaction.set(
-        db.collection("triageCases").doc(handoverId),
-        {
-          handoverStatus: "completed",
+        // Skip already completed or cancelled cases.
+        if (!["pending", "assigned", "in_progress"].includes(handover.status)) {
+          continue;
+        }
+
+        // Close handover.
+        transaction.update(handoverDoc.ref, {
+          status: "completed",
+          completedAt: now,
+          completedBy: staffId,
           updatedAt: now,
-        },
-        { merge: true },
-      );
+        });
 
+        // Close corresponding triage case.
+        transaction.set(
+          db.collection("triageCases").doc(handoverDoc.id),
+          {
+            status: "closed",
+            handoverStatus: "completed",
+            escalationStatus: "completed",
+            updatedAt: now,
+          },
+          { merge: true },
+        );
+
+        closedCount++;
+      }
+
+      // Close the entire patient conversation.
       transaction.update(conversationRef, {
         handoverMode: false,
         activeHandoverId: null,
         status: "resolved",
         resolvedAt: now,
         updatedAt: now,
+        assignedTo: null,
       });
     });
 
     res.json({
       success: true,
-      message: "Handover closed successfully",
+      message: "Conversation and all pending cases closed successfully",
+      closedCases: closedCount,
     });
   } catch (error) {
-    console.error("Close handover error:", error);
+    console.error("Close conversation error:", error);
 
     res.status(400).json({
       success: false,
