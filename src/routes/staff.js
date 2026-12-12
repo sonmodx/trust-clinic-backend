@@ -11,7 +11,80 @@ import { getSupabase, getStorageBucketName } from "../config/supabase.js";
 import multer from "multer";
 import { randomUUID } from "crypto";
 
+import { subscribeStaffEvents } from "../services/realtime.js";
+
+import jwt from "jsonwebtoken";
+
 const router = express.Router();
+
+// Real-time staff event stream
+router.get("/events", (req, res) => {
+  const authorization = req.headers.authorization || "";
+  const token = authorization.startsWith("Bearer ")
+    ? authorization.slice(7)
+    : "";
+
+  try {
+    if (!token) throw new Error("Missing token");
+
+    jwt.verify(token, process.env.JWT_SECRET);
+  } catch {
+    return res.status(401).json({
+      success: false,
+      message: "Unauthorized",
+    });
+  }
+
+  res.setHeader("Content-Type", "text/event-stream");
+  res.setHeader("Cache-Control", "no-cache, no-transform");
+  res.setHeader("Connection", "keep-alive");
+
+  res.flushHeaders();
+
+  res.write("event: connected\ndata: {}\n\n");
+
+  const unsubscribe = subscribeStaffEvents((payload) => {
+    if (res.writableEnded) return;
+
+    res.write(`event: ${payload.event}\n`);
+    res.write(`data: ${JSON.stringify(payload.data)}\n\n`);
+  });
+
+  const heartbeat = setInterval(() => {
+    if (!res.writableEnded) {
+      res.write(": heartbeat\n\n");
+    }
+  }, 25000);
+
+  req.on("close", () => {
+    clearInterval(heartbeat);
+    unsubscribe();
+  });
+});
+
+// // SSE: GET /api/staff/events
+// router.get("/events", (req, res) => {
+//   res.setHeader("Content-Type", "text/event-stream");
+//   res.setHeader("Cache-Control", "no-cache, no-transform");
+//   res.setHeader("Connection", "keep-alive");
+//   res.flushHeaders();
+
+//   res.write("event: connected\ndata: {}\n\n");
+
+//   const unsubscribe = subscribeStaffEvents((payload) => {
+//     res.write(`event: ${payload.event}\n`);
+//     res.write(`data: ${JSON.stringify(payload.data)}\n\n`);
+//   });
+
+//   const heartbeat = setInterval(() => {
+//     res.write(": heartbeat\n\n");
+//   }, 25000);
+
+//   req.on("close", () => {
+//     clearInterval(heartbeat);
+//     unsubscribe();
+//   });
+// });
 
 const upload = multer({
   storage: multer.memoryStorage(),

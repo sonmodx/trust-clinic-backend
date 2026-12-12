@@ -1,5 +1,6 @@
 import { FieldValue } from "firebase-admin/firestore";
 import { getDb } from "../config/firebase.js";
+import { publishStaffEvent } from "./realtime.js";
 
 export async function saveMessage(userId, role, content) {
   const db = getDb();
@@ -206,7 +207,7 @@ export async function saveConversationMessage({
 
   const now = FieldValue.serverTimestamp();
 
-  return db.runTransaction(async (transaction) => {
+  const result = await db.runTransaction(async (transaction) => {
     const existingMessage = await transaction.get(messageRef);
 
     // LINE อาจส่ง webhook event เดิมซ้ำ
@@ -271,6 +272,20 @@ export async function saveConversationMessage({
       duplicate: false,
     };
   });
+  // Publish real-time events only after successful Firestore commit.
+  if (!result.duplicate) {
+    publishStaffEvent("message.created", {
+      conversationId: lineUserId,
+      messageId: result.messageId,
+      sender,
+    });
+
+    // publishStaffEvent("conversation.updated", {
+    //   conversationId: lineUserId,
+    // });
+  }
+
+  return result;
 }
 
 /**
