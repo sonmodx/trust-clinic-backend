@@ -1,5 +1,6 @@
 import express from "express";
 import dotenv from "dotenv";
+import multer from "multer";
 
 import webhookRouter from "./routes/webhook.js";
 import conversationRoutes from "./routes/conversations.js";
@@ -14,7 +15,7 @@ const app = express();
 
 app.use(
   cors({
-    origin: "http://localhost:5173",
+    origin: process.env.FRONTEND_WEBSITE_URL || "http://localhost:5173",
   }),
 );
 // Preserve raw body for LINE signature verification

@@ -756,6 +756,55 @@ router.patch("/conversations/:id/close", async (req, res) => {
   }
 });
 
+router.get("/conversations/:id/pending-cases", async (req, res) => {
+  try {
+    const conversationId = req.params.id;
+    const db = getDb();
+
+    const allowedStatuses = ["pending", "assigned", "in_progress"];
+
+    const handoverSnapshot = await db
+      .collection("handovers")
+      .where("conversationId", "==", conversationId)
+      .get();
+
+    const cases = await Promise.all(
+      handoverSnapshot.docs
+        .filter((doc) => allowedStatuses.includes(doc.data().status))
+        .map(async (handoverDoc) => {
+          const handover = handoverDoc.data();
+
+          const triageDoc = await db
+            .collection("triageCases")
+            .doc(handoverDoc.id)
+            .get();
+
+          const triage = triageDoc.exists ? triageDoc.data() : {};
+
+          return {
+            caseId: handoverDoc.id,
+            status: handover.status,
+            category: triage.category || "-",
+            escalationReason: triage.escalation?.reason || "-",
+          };
+        }),
+    );
+
+    res.json({
+      success: true,
+      total: cases.length,
+      cases,
+    });
+  } catch (error) {
+    console.error("Get cases for close preview error:", error);
+
+    res.status(500).json({
+      success: false,
+      message: error.message,
+    });
+  }
+});
+
 router.post(
   "/conversations/:id/media",
   upload.fields([
